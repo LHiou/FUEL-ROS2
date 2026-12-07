@@ -286,6 +286,7 @@ void cmdCallback(const ros::TimerEvent& e) {
     pos = traj_[0].evaluateDeBoorT(traj_duration_);
     vel.setZero();
     acc.setZero();
+    jer.setZero();
     yaw = traj_[3].evaluateDeBoorT(traj_duration_)[0];
     yawdot = 0.0;
 
@@ -295,7 +296,7 @@ void cmdCallback(const ros::TimerEvent& e) {
     ROS_WARN_THROTTLE(2, "flight time: %lf, path length: %lf, mean vel: %lf, energy is: % lf ", flight_t,
                       len, len / flight_t, energy);
   } else {
-    cout << "[Traj server]: invalid time." << endl;
+    return;
   }
 
   if (isLoopCorrection) {
@@ -450,7 +451,8 @@ int main(int argc, char** argv) {
   ros::Subscriber bspline_sub = node.subscribe("planning/bspline", 10, bsplineCallback);
   ros::Subscriber replan_sub = node.subscribe("planning/replan", 10, replanCallback);
   ros::Subscriber new_sub = node.subscribe("planning/new", 10, newCallback);
-  ros::Subscriber odom_sub = node.subscribe("/odom_world", 50, odomCallbck);
+  auto odom_sub = node.node()->create_subscription<nav_msgs::msg::Odometry>(
+      "/odom_world", rclcpp::QoS(50).best_effort(), odomCallbck);
   ros::Subscriber pg_T_vio_sub = node.subscribe("/loop_fusion/pg_T_vio", 10, pgTVioCallback);
 
   cmd_vis_pub = node.advertise<visualization_msgs::Marker>("planning/position_cmd_vis", 10);
@@ -496,26 +498,6 @@ int main(int argc, char** argv) {
   cmd.yaw_dot = 0.0;
 
   percep_utils_.reset(new PerceptionUtils(nh));
-
-  // test();
-  // Initialization for exploration, move upward and downward
-  for (int i = 0; i < 100; ++i) {
-    cmd.position.z += 0.01;
-    pos_cmd_pub.publish(cmd);
-    ros::Duration(0.01).sleep();
-  }
-  for (int i = 0; i < 100; ++i) {
-    cmd.position.z -= 0.01;
-    pos_cmd_pub.publish(cmd);
-    ros::Duration(0.01).sleep();
-  }
-  // ros::Duration(1.0).sleep();
-  // for (int i = 0; i < 100; ++i)
-  // {
-  //   cmd.position.x -= 0.01;
-  //   pos_cmd_pub.publish(cmd);
-  //   ros::Duration(0.01).sleep();
-  // }
 
   R_loop = Eigen::Quaterniond(1, 0, 0, 0).toRotationMatrix();
   T_loop = Eigen::Vector3d(0, 0, 0);
