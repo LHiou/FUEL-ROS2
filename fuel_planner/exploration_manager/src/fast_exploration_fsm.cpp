@@ -9,6 +9,8 @@
 #include <plan_env/edt_environment.h>
 #include <plan_env/sdf_map.h>
 
+#include <functional>
+
 using Eigen::Vector4d;
 
 namespace fast_planner {
@@ -41,7 +43,9 @@ void FastExplorationFSM::init(ros::NodeHandle& nh) {
 
   trigger_sub_ =
       nh.subscribe("/waypoint_generator/waypoints", 1, &FastExplorationFSM::triggerCallback, this);
-  odom_sub_ = nh.subscribe("/odom_world", 1, &FastExplorationFSM::odometryCallback, this);
+  odom_sub_ = nh.node()->create_subscription<nav_msgs::msg::Odometry>(
+      "/odom_world", rclcpp::QoS(1).best_effort(),
+      std::bind(&FastExplorationFSM::odometryCallback, this, std::placeholders::_1));
 
   replan_pub_ = nh.advertise<std_msgs::Empty>("/planning/replan", 10);
   new_pub_ = nh.advertise<std_msgs::Empty>("/planning/new", 10);

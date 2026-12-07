@@ -1,0 +1,23 @@
+/**/exploration_node:
+    ros__parameters:
+        # 点云与 MAVROS 本地 ENU 使用同一原点和轴向
+        map_frame: map
+
+        fsm:
+            odom_twist_in_body: true
+
+        # 相对话题使用 vehicle 命名空间，绝对话题保留原名
+        topics:
+            odometry: mavros/local_position/odom
+            pose: mavros/local_position/pose
+            cloud: cloud_registered
+
+        # 地图尺寸与探索边界，按 x、y、z 排列，单位为米
+        map:
+            size: [44.0, 44.0, 5.0]
+            min: [-10.0, -10.0, 0.2]
+            max: [10.0, 10.0, 3.0]
+
+        limits:
+            velocity: 0.5
+            acceleration: 0.8
