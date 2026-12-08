@@ -87,8 +87,6 @@ private:
   rclcpp::Duration duration_;
 };
 
-inline Time Time::now() { return Time(rclcpp::Clock(RCL_ROS_TIME).now()); }
-
 static const Time TIME_MIN(std::numeric_limits<int32_t>::min(), 0U);
 static const Time TIME_MAX(std::numeric_limits<int32_t>::max(), 999999999U);
 
@@ -419,6 +417,8 @@ inline rclcpp::Logger get_logger() {
 inline rclcpp::Clock::SharedPtr get_clock() {
   return global_node() ? global_node()->get_clock() : std::make_shared<rclcpp::Clock>(RCL_ROS_TIME);
 }
+
+inline Time Time::now() { return Time(get_clock()->now()); }
 
 inline void init(int argc, char** argv, const std::string& name) {
   if (!rclcpp::ok()) {
