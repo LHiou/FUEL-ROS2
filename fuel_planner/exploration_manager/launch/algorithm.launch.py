@@ -4,11 +4,13 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
 
 def generate_launch_description():
     declared_arguments = [
+        DeclareLaunchArgument("map_frame", default_value="map"),
         DeclareLaunchArgument("map_size_x_"),
         DeclareLaunchArgument("map_size_y_"),
         DeclareLaunchArgument("map_size_z_"),
@@ -71,7 +73,7 @@ def generate_launch_description():
         "map_ros.show_occ_time": False,
         "map_ros.show_esdf_time": False,
         "map_ros.show_all_map": True,
-        "map_ros.frame_id": "world",
+        "map_ros.frame_id": ParameterValue(LaunchConfiguration("map_frame"), value_type=str),
         "fsm.thresh_replan1": 0.5,
         "fsm.thresh_replan2": 0.5,
         "fsm.thresh_replan3": 1.5,

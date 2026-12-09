@@ -7,6 +7,7 @@
 #include <list>
 #include <memory>
 #include <mutex>
+#include <string>
 
 #include <ros/ros.h>
 
@@ -203,6 +204,7 @@ private:
   // debug
   ros::Publisher frontier_pub_, visib_pub_, box_pub_;
   // params
+  std::string frame_id_;
   double yaw_diff_, lambda1_, lambda2_;
   int half_vert_num_;
   double max_yaw_rate_, w_;

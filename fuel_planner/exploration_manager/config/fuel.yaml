@@ -1,6 +1,6 @@
 /**/exploration_node:
     ros__parameters:
-        # 点云与 MAVROS 本地 ENU 使用同一原点和轴向
+
         map_frame: map
 
         fsm:

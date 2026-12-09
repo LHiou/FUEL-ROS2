@@ -7,6 +7,7 @@ using std::endl;
 namespace fast_planner {
 PlanningVisualization::PlanningVisualization(ros::NodeHandle& nh) {
   node = nh;
+  node.param("map_ros/frame_id", frame_id_, std::string("map"));
 
   traj_pub_ = node.advertise<visualization_msgs::Marker>("/planning_vis/trajectory", 100);
   pubs_.push_back(traj_pub_);
@@ -41,7 +42,7 @@ PlanningVisualization::PlanningVisualization(ros::NodeHandle& nh) {
 void PlanningVisualization::fillBasicInfo(visualization_msgs::Marker& mk, const Eigen::Vector3d& scale,
                                           const Eigen::Vector4d& color, const string& ns, const int& id,
                                           const int& shape) {
-  mk.header.frame_id = "world";
+  mk.header.frame_id = frame_id_;
   mk.header.stamp = ros::Time::now();
   mk.id = id;
   mk.ns = ns;
@@ -194,7 +195,7 @@ void PlanningVisualization::drawLines(const vector<Eigen::Vector3d>& list, const
 void PlanningVisualization::displaySphereList(const vector<Eigen::Vector3d>& list, double resolution,
                                               const Eigen::Vector4d& color, int id, int pub_id) {
   visualization_msgs::Marker mk;
-  mk.header.frame_id = "world";
+  mk.header.frame_id = frame_id_;
   mk.header.stamp = ros::Time::now();
   mk.type = visualization_msgs::Marker::SPHERE_LIST;
   mk.action = visualization_msgs::Marker::DELETE;
@@ -230,7 +231,7 @@ void PlanningVisualization::displaySphereList(const vector<Eigen::Vector3d>& lis
 void PlanningVisualization::displayCubeList(const vector<Eigen::Vector3d>& list, double resolution,
                                             const Eigen::Vector4d& color, int id, int pub_id) {
   visualization_msgs::Marker mk;
-  mk.header.frame_id = "world";
+  mk.header.frame_id = frame_id_;
   mk.header.stamp = ros::Time::now();
   mk.type = visualization_msgs::Marker::CUBE_LIST;
   mk.action = visualization_msgs::Marker::DELETE;
@@ -268,7 +269,7 @@ void PlanningVisualization::displayLineList(const vector<Eigen::Vector3d>& list1
                                             const vector<Eigen::Vector3d>& list2, double line_width,
                                             const Eigen::Vector4d& color, int id, int pub_id) {
   visualization_msgs::Marker mk;
-  mk.header.frame_id = "world";
+  mk.header.frame_id = frame_id_;
   mk.header.stamp = ros::Time::now();
   mk.type = visualization_msgs::Marker::LINE_LIST;
   mk.action = visualization_msgs::Marker::DELETE;
@@ -539,7 +540,7 @@ void PlanningVisualization::drawVisibConstraint(const Eigen::MatrixXd& pts,
 void PlanningVisualization::drawViewConstraint(const ViewConstraint& vc) {
   if (vc.idx_ < 0) return;
   visualization_msgs::Marker mk;
-  mk.header.frame_id = "world";
+  mk.header.frame_id = frame_id_;
   mk.header.stamp = ros::Time::now();
   mk.id = 0;
   mk.type = visualization_msgs::Marker::ARROW;

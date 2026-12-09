@@ -28,6 +28,11 @@ def configure(context):
 
     vehicle = LaunchConfiguration("vehicle").perform(context).strip("/")
     use_sim_time = ParameterValue(LaunchConfiguration("use_sim_time"), value_type=bool)
+    map_frame = config.get("map_frame", "map")
+    common_parameters = {
+        "map_frame": ParameterValue(map_frame, value_type=str),
+        "use_sim_time": use_sim_time,
+    }
 
     topics = config["topics"]
     bounds = config["map"]
@@ -55,6 +60,7 @@ def configure(context):
         PythonLaunchDescriptionSource(planner_launch),
         launch_arguments={
             **map_args,
+            "map_frame": map_frame,
             "odometry_topic": topic("odometry"),
             "sensor_pose_topic": topic("pose"),
             "depth_topic": "/pcl_render_node/depth",
@@ -103,7 +109,7 @@ def configure(context):
                 "traj_server.init_x": init_x,
                 "traj_server.init_y": init_y,
                 "traj_server.init_z": init_z,
-                "use_sim_time": use_sim_time,
+                **common_parameters,
             }
         ],
     )
@@ -119,7 +125,7 @@ def configure(context):
             ("~/goal", "/move_base_simple/goal"),
             ("~/traj_start_trigger", "/traj_start_trigger"),
         ],
-        parameters=[{"waypoint_type": "point"}, *node_parameters, {"use_sim_time": use_sim_time}],
+        parameters=[{"waypoint_type": "point"}, *node_parameters, common_parameters],
     )
 
     nodes = [
@@ -130,17 +136,6 @@ def configure(context):
         traj_server,
         waypoint_generator,
     ]
-
-    # FUEL uses a world frame. This alias assumes the input and MAVROS local ENU origins coincide.
-    if config["map_frame"] != "world":
-        nodes.append(
-            Node(
-                package="tf2_ros",
-                executable="static_transform_publisher",
-                parameters=[{"use_sim_time": use_sim_time}],
-                arguments=["--frame-id", config["map_frame"], "--child-frame-id", "world"],
-            )
-        )
 
     return [GroupAction(nodes)]
 

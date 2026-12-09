@@ -9,6 +9,7 @@
 #include <plan_env/obj_predictor.h>
 #include <poly_traj/polynomial_traj.h>
 #include <ros/ros.h>
+#include <string>
 #include <vector>
 #include <visualization_msgs/Marker.h>
 #include <active_perception/traj_visibility.h>
@@ -36,6 +37,7 @@ private:
   /* data */
   /* visib_pub is seperated from previous ones for different info */
   ros::NodeHandle node;
+  std::string frame_id_;
   ros::Publisher traj_pub_;       // 0
   ros::Publisher topo_pub_;       // 1
   ros::Publisher predict_pub_;    // 2
@@ -52,7 +54,7 @@ private:
   int last_frontier_num_;
 
 public:
-  PlanningVisualization(/* args */) {
+  PlanningVisualization(/* args */) : frame_id_("map") {
   }
   ~PlanningVisualization() {
   }

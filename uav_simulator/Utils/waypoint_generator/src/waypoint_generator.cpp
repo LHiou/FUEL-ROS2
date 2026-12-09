@@ -19,6 +19,7 @@ ros::Publisher pub1;
 ros::Publisher pub2;
 ros::Publisher pub3;
 string waypoint_type = string("manual");
+string map_frame;
 bool is_odom_ready;
 nav_msgs::Odometry odom;
 nav_msgs::Path waypoints;
@@ -84,8 +85,11 @@ void load_waypoints(ros::NodeHandle& nh, const ros::Time& time_base) {
 }
 
 void publish_waypoints() {
-  waypoints.header.frame_id = std::string("world");
+  waypoints.header.frame_id = map_frame;
   waypoints.header.stamp = ros::Time::now();
+  for (auto& pose : waypoints.poses) {
+    if (pose.header.frame_id.empty()) pose.header.frame_id = map_frame;
+  }
   pub1.publish(waypoints);
   geometry_msgs::PoseStamped init_pose;
   init_pose.header = odom.header;
@@ -98,7 +102,7 @@ void publish_waypoints() {
 void publish_waypoints_vis() {
   nav_msgs::Path wp_vis = waypoints;
   geometry_msgs::PoseArray poseArray;
-  poseArray.header.frame_id = std::string("world");
+  poseArray.header.frame_id = map_frame;
   poseArray.header.stamp = ros::Time::now();
 
   {
@@ -244,6 +248,7 @@ void traj_start_trigger_callback(const geometry_msgs::PoseStamped& msg) {
 int main(int argc, char** argv) {
   ros::init(argc, argv, "waypoint_generator");
   ros::NodeHandle n("~");
+  n.param("map_frame", map_frame, string("map"));
   n.param("waypoint_type", waypoint_type, string("manual"));
 
   auto odom_sub = n.node()->create_subscription<nav_msgs::msg::Odometry>(
