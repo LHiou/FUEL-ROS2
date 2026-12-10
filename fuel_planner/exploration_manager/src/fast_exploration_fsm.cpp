@@ -362,6 +362,7 @@ void FastExplorationFSM::odometryCallback(const nav_msgs::OdometryConstPtr& msg)
   fd_->odom_orient_.x() = msg->pose.pose.orientation.x;
   fd_->odom_orient_.y() = msg->pose.pose.orientation.y;
   fd_->odom_orient_.z() = msg->pose.pose.orientation.z;
+  fd_->odom_vel_ = fd_->odom_orient_ * fd_->odom_vel_;
 
   Eigen::Vector3d rot_x = fd_->odom_orient_.toRotationMatrix().block<3, 1>(0, 0);
   fd_->odom_yaw_ = atan2(rot_x(1), rot_x(0));
