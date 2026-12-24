@@ -32,6 +32,13 @@ public:
   enum OCCUPANCY { UNKNOWN, FREE, OCCUPIED };
 
   void initMap(ros::NodeHandle& nh);
+
+  /**
+   * @brief 检查距离场是否已初始化
+   * @return 首次完成 ESDF 更新后返回 true
+   */
+  bool isReady() const;
+
   void inputPointCloud(const pcl::PointCloud<pcl::PointXYZ>& points, const int& point_num,
                        const Eigen::Vector3d& camera_pos);
 
@@ -151,13 +158,8 @@ inline int SDFMap::toAddress(const Eigen::Vector3i& id) {
 }
 
 inline bool SDFMap::isInMap(const Eigen::Vector3d& pos) {
-  if (pos(0) < mp_->map_min_boundary_(0) + 1e-4 || pos(1) < mp_->map_min_boundary_(1) + 1e-4 ||
-      pos(2) < mp_->map_min_boundary_(2) + 1e-4)
-    return false;
-  if (pos(0) > mp_->map_max_boundary_(0) - 1e-4 || pos(1) > mp_->map_max_boundary_(1) - 1e-4 ||
-      pos(2) > mp_->map_max_boundary_(2) - 1e-4)
-    return false;
-  return true;
+  return (pos.array() >= mp_->map_min_boundary_.array() + 1e-4).all() &&
+         (pos.array() <= mp_->map_max_boundary_.array() - 1e-4).all();
 }
 
 inline bool SDFMap::isInMap(const Eigen::Vector3i& idx) {

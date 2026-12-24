@@ -1,0 +1,16 @@
+# 显式保留空 Goal 序列化时的占位字节，供 Foxglove Bridge 识别
+uint8 reserved 0
+---
+string message
+---
+string state
+# 保留 FUEL 当前发布的前沿簇数量，面板不显示该字段
+uint32 frontier_count
+
+# 以下为预留指标，负值表示数据不可用，零为有效值
+# 当前探索区域内的已知体积，包含此前已建图的体素（m³）
+float32 known_volume -1.0
+# 从接收本次探索任务起算的耗时（s）
+float32 elapsed_time -1.0
+# 本次探索任务的实测飞行距离（m）
+float32 flight_distance -1.0

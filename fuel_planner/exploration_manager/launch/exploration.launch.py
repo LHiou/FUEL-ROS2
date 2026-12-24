@@ -114,27 +114,12 @@ def configure(context):
         ],
     )
 
-    waypoint_generator = Node(
-        package="waypoint_generator",
-        executable="waypoint_generator",
-        name="waypoint_generator",
-        namespace="/",
-        output="screen",
-        remappings=[
-            ("~/odom", odom_topic),
-            ("~/goal", "/move_base_simple/goal"),
-            ("~/traj_start_trigger", "/traj_start_trigger"),
-        ],
-        parameters=[{"waypoint_type": "point"}, *node_parameters, common_parameters],
-    )
-
     nodes = [
         PushRosNamespace(vehicle),
         SetRemap(src="/planning_vis/frontier", dst=f"/{vehicle}/fuel/frontier"),
         *(SetRemap(src=f"/planning/{name}", dst=f"/{vehicle}/fuel/{name}") for name in planning),
         GroupAction([*planner_parameters, algorithm]),
         traj_server,
-        waypoint_generator,
     ]
 
     return [GroupAction(nodes)]

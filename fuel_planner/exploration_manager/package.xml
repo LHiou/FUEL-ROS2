@@ -8,11 +8,11 @@
 
   <buildtool_depend>ament_cmake</buildtool_depend>
 
-
   <depend>active_perception</depend>
   <depend>bspline</depend>
   <depend>bspline_opt</depend>
   <depend>cv_bridge</depend>
+  <depend>fuel_interfaces</depend>
   <depend>fuel_ros2_compat</depend>
   <depend>geometry_msgs</depend>
   <depend>lkh_tsp_solver</depend>
@@ -23,12 +23,11 @@
   <depend>plan_manage</depend>
   <depend>quadrotor_msgs</depend>
   <depend>rclcpp</depend>
+  <depend>rclcpp_action</depend>
   <depend>sensor_msgs</depend>
   <depend>std_msgs</depend>
   <depend>traj_utils</depend>
   <depend>visualization_msgs</depend>
-
-
 
   <export>
     <build_type>ament_cmake</build_type>

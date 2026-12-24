@@ -72,9 +72,9 @@ void MapROS::init() {
   depth_sub_.reset(new message_filters::Subscriber<sensor_msgs::Image>(
       node_.raw(), "/map_ros/depth", rmw_qos_profile_default));
   cloud_sub_.reset(new message_filters::Subscriber<sensor_msgs::PointCloud2>(
-      node_.raw(), "/map_ros/cloud", rmw_qos_profile_default));
+      node_.raw(), "/map_ros/cloud", rmw_qos_profile_sensor_data));
   pose_sub_.reset(new message_filters::Subscriber<geometry_msgs::PoseStamped>(
-      node_.raw(), "/map_ros/pose", rmw_qos_profile_default));
+      node_.raw(), "/map_ros/pose", rmw_qos_profile_sensor_data));
 
   sync_image_pose_.reset(new message_filters::Synchronizer<MapROS::SyncPolicyImagePose>(
       MapROS::SyncPolicyImagePose(100), *depth_sub_, *pose_sub_));

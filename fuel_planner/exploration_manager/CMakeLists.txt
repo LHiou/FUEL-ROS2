@@ -9,8 +9,10 @@ set(CMAKE_BUILD_TYPE "Release" CACHE STRING "Build type")
 add_compile_options(-O3 -Wall)
 
 find_package(ament_cmake REQUIRED)
+find_package(fuel_interfaces REQUIRED)
 find_package(fuel_ros2_compat REQUIRED)
 find_package(rclcpp REQUIRED)
+find_package(rclcpp_action REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
@@ -37,8 +39,10 @@ target_include_directories(exploration_node PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
   "$<INSTALL_INTERFACE:include>")
 ament_target_dependencies(exploration_node
+  fuel_interfaces
   fuel_ros2_compat
   rclcpp
+  rclcpp_action
   std_msgs
   geometry_msgs
   nav_msgs
@@ -56,6 +60,7 @@ ament_target_dependencies(exploration_node
   cv_bridge
   pcl_conversions)
 target_link_libraries(exploration_node ${PCL_LIBRARIES})
+
 install(TARGETS exploration_node
   EXPORT export_${PROJECT_NAME}
   ARCHIVE DESTINATION lib
@@ -72,8 +77,10 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/resource")
   install(DIRECTORY resource/ DESTINATION share/${PROJECT_NAME}/resource)
 endif()
 ament_export_dependencies(
+  fuel_interfaces
   fuel_ros2_compat
   rclcpp
+  rclcpp_action
   std_msgs
   geometry_msgs
   nav_msgs

@@ -1,5 +1,23 @@
 # Fast-Planner
 
+## ROS 2 探索任务
+
+探索接口定义在 [fuel_interfaces/action/Explore.action](../fuel_interfaces/action/Explore.action)。在工作空间根目录执行 `colcon build --packages-up-to exploration_manager` 会同时构建接口和节点。仅需接口的客户端或桥接端可单独执行 `colcon build --packages-select fuel_interfaces`，然后加载 `source install/local_setup.bash`。
+
+启动 `exploration.launch.py` 后，使用 `/<vehicle>/fuel/explore` 开始探索。以 S300 仿真的 `uav0` 为例，Foxglove Action Client 填写 `/uav0/fuel/explore`，选择平铺格式，Goal 填 `{"reserved": 0}`。保留字节用于兼容 Foxglove Bridge 对空 Goal 的序列化，ROS 2 命令行可使用默认值。按 Ctrl+C 取消。
+
+```bash
+ros2 action send_goal /uav0/fuel/explore fuel_interfaces/action/Explore '{}' --feedback
+```
+
+- 接收首帧有效里程计、完成首次 ESDF 更新、位置在地图内且轨迹服务已连接后才能接收任务。一次只执行一个 Goal，拒绝原因见节点日志。
+- 探索期间，里程计时间戳超前、里程计断流和地图更新延迟不会自动终止任务。数据中断时，规划器可能继续使用旧位姿和旧地图。
+- Feedback 包含状态机状态 `state` 和可探索前沿簇数量 `frontier_count`。状态变化时立即发送，执行期间每 0.5 秒更新一次。
+- 取消时进入 `STOPPING`，停止规划并向 `traj_server` 发送停止请求。轨迹服务清除旧轨迹，持续发布固定位置和航向的悬停指令。FUEL 收到与本次停止请求编号一致的 `fuel/position_cmd` 后返回 `CANCELED`，无需等待飞机静止。
+- 无可探索前沿时返回 `SUCCEEDED`。连续三次规划失败、位置超出地图或轨迹服务断连时返回 `ABORTED`，`result.message` 保留具体原因。
+- 等待停止回执期间，FUEL 每 0.5 秒重发同一请求并拒绝新任务。轨迹服务断连时立即报告失败，恢复连接并收到对应回执后退出 `STOPPING`。
+- 回到 `WAIT_TRIGGER` 后可再次发送 Goal，沿用已有地图，从最新位姿规划。
+
 ## News
 
 This package is under active maintenance. New features will be listed here.

@@ -3,6 +3,7 @@
 #include "bspline/Bspline.h"
 #include "quadrotor_msgs/PositionCommand.h"
 #include "std_msgs/Empty.h"
+#include <std_msgs/msg/u_int32.hpp>
 #include "geometry_msgs/Point.h"
 #include "geometry_msgs/Pose.h"
 #include "visualization_msgs/Marker.h"
@@ -27,13 +28,12 @@ quadrotor_msgs::PositionCommand cmd;
 vector<NonUniformBspline> traj_;
 double traj_duration_;
 ros::Time start_time_;
-int traj_id_;
+int64_t traj_id_ = 0;
 int pub_traj_id_;
 
 shared_ptr<PerceptionUtils> percep_utils_;
 
 // Info of replan
-bool receive_traj_ = false;
 double replan_time_;
 
 // Executed traj, commanded and real ones
@@ -171,7 +171,7 @@ void drawCmd(const Eigen::Vector3d& pos, const Eigen::Vector3d& vec, const int& 
 }
 
 void replanCallback(std_msgs::Empty msg) {
-  if (!receive_traj_ || start_time_.isZero()) return;
+  if (traj_.empty()) return;
 
   // Informed of new replan, end the current traj after some time
   const double time_out = 0.3;
@@ -193,6 +193,36 @@ void odomCallbck(const nav_msgs::Odometry& msg) {
       Eigen::Vector3d(odom.pose.pose.position.x, odom.pose.pose.position.y, odom.pose.pose.position.z));
 
   if (traj_real_.size() > 10000) traj_real_.erase(traj_real_.begin(), traj_real_.begin() + 1000);
+}
+
+/**
+ * @brief 清除旧轨迹，切换到固定位置和航向的悬停指令
+ * @param msg 停止请求的轨迹编号，用于丢弃延迟到达的旧轨迹
+ */
+void stopCallback(const std_msgs::msg::UInt32& msg) {
+  if (msg.data < traj_id_ || msg.data == cmd.trajectory_id) return;
+
+  traj_.clear();
+  traj_id_ = msg.data;
+
+  const auto& p = odom.pose.pose.position;
+  const auto& q = odom.pose.pose.orientation;
+  Eigen::Quaterniond orientation(q.w, q.x, q.y, q.z);
+  const double age = (ros::Time::now() - odom.header.stamp).toSec();
+  if (age >= 0.0 && age <= 0.5 && Eigen::Vector3d(p.x, p.y, p.z).allFinite() &&
+      std::abs(orientation.norm() - 1.0) < 0.01) {
+    const Eigen::Vector3d heading = orientation.normalized() * Eigen::Vector3d::UnitX();
+    cmd.position = p;
+    cmd.yaw = std::atan2(heading.y(), heading.x());
+  } else if (cmd.trajectory_id == 0) {
+    // 当前没有有效位姿或历史指令，等待里程计更新后重试
+    return;
+  }
+
+  cmd.trajectory_id = msg.data;
+  cmd.velocity = geometry_msgs::msg::Vector3();
+  cmd.acceleration = geometry_msgs::msg::Vector3();
+  cmd.yaw_dot = 0.0;
 }
 
 void pgTVioCallback(geometry_msgs::Pose msg) {
@@ -254,8 +284,6 @@ void bsplineCallback(const bspline::BsplineConstPtr& msg) {
   traj_.push_back(traj_[2].getDerivative());
   traj_duration_ = traj_[0].getTimeSum();
 
-  receive_traj_ = true;
-
   // Record the start time of flight
   if (start_time.isZero()) {
     ROS_WARN("start flight");
@@ -264,15 +292,21 @@ void bsplineCallback(const bspline::BsplineConstPtr& msg) {
 }
 
 void cmdCallback(const ros::TimerEvent& e) {
-  // No publishing before receive traj data
-  if (!receive_traj_) return;
+  if (traj_.empty()) {
+    if (cmd.trajectory_id == 0) return;
+    cmd.header.stamp = ros::Time::now();
+    pos_cmd_pub.publish(cmd);
+    return;
+  }
 
   ros::Time time_now = ros::Time::now();
   double t_cur = (time_now - start_time_).toSec();
+  if (t_cur < 0.0) return;
+
   Eigen::Vector3d pos, vel, acc, jer;
   double yaw, yawdot;
 
-  if (t_cur < traj_duration_ && t_cur >= 0.0) {
+  if (t_cur < traj_duration_) {
     // Current time within range of planned traj
     pos = traj_[0].evaluateDeBoorT(t_cur);
     vel = traj_[1].evaluateDeBoorT(t_cur);
@@ -280,12 +314,13 @@ void cmdCallback(const ros::TimerEvent& e) {
     yaw = traj_[3].evaluateDeBoorT(t_cur)[0];
     yawdot = traj_[4].evaluateDeBoorT(t_cur)[0];
     jer = traj_[5].evaluateDeBoorT(t_cur);
-  } else if (t_cur >= traj_duration_) {
+  } else {
     // Current time exceed range of planned traj
     // keep publishing the final position and yaw
     pos = traj_[0].evaluateDeBoorT(traj_duration_);
     vel.setZero();
     acc.setZero();
+    jer.setZero();
     yaw = traj_[3].evaluateDeBoorT(traj_duration_)[0];
     yawdot = 0.0;
 
@@ -294,8 +329,6 @@ void cmdCallback(const ros::TimerEvent& e) {
     double flight_t = (end_time - start_time).toSec();
     ROS_WARN_THROTTLE(2, "flight time: %lf, path length: %lf, mean vel: %lf, energy is: % lf ", flight_t,
                       len, len / flight_t, energy);
-  } else {
-    cout << "[Traj server]: invalid time." << endl;
   }
 
   if (isLoopCorrection) {
@@ -450,6 +483,7 @@ int main(int argc, char** argv) {
   ros::Subscriber bspline_sub = node.subscribe("planning/bspline", 10, bsplineCallback);
   ros::Subscriber replan_sub = node.subscribe("planning/replan", 10, replanCallback);
   ros::Subscriber new_sub = node.subscribe("planning/new", 10, newCallback);
+  auto stop_sub = node.node()->create_subscription<std_msgs::msg::UInt32>("fuel/stop", 1, stopCallback);
   auto odom_sub = node.node()->create_subscription<nav_msgs::msg::Odometry>(
       "/odom_world", rclcpp::QoS(50).best_effort(), odomCallbck);
   ros::Subscriber pg_T_vio_sub = node.subscribe("/loop_fusion/pg_T_vio", 10, pgTVioCallback);

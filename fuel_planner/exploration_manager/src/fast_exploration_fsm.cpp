@@ -14,6 +14,10 @@
 using Eigen::Vector4d;
 
 namespace fast_planner {
+namespace {
+constexpr int kMaxPlanFailures = 3;
+}  // 匿名命名空间
+
 void FastExplorationFSM::init(ros::NodeHandle& nh) {
   fp_.reset(new FSMParam);
   fd_.reset(new FSMData);
@@ -31,56 +35,123 @@ void FastExplorationFSM::init(ros::NodeHandle& nh) {
 
   planner_manager_ = expl_manager_->planner_manager_;
   state_ = EXPL_STATE::INIT;
-  fd_->have_odom_ = false;
-  fd_->state_str_ = { "INIT", "WAIT_TRIGGER", "PLAN_TRAJ", "PUB_TRAJ", "EXEC_TRAJ", "FINISH" };
-  fd_->static_state_ = true;
-  fd_->trigger_ = false;
+  fd_->state_str_ = { "INIT", "WAIT_TRIGGER", "PLAN_TRAJ", "PUB_TRAJ", "EXEC_TRAJ", "STOPPING" };
 
   /* Ros sub, pub and timer */
   exec_timer_ = nh.createTimer(ros::Duration(0.01), &FastExplorationFSM::FSMCallback, this);
   safety_timer_ = nh.createTimer(ros::Duration(0.05), &FastExplorationFSM::safetyCallback, this);
   frontier_timer_ = nh.createTimer(ros::Duration(0.5), &FastExplorationFSM::frontierCallback, this);
 
-  trigger_sub_ =
-      nh.subscribe("/waypoint_generator/waypoints", 1, &FastExplorationFSM::triggerCallback, this);
+  using namespace std::placeholders;
+  action_server_ = rclcpp_action::create_server<Explore>(
+      nh.node(), "fuel/explore", std::bind(&FastExplorationFSM::handleGoal, this, _1, _2),
+      std::bind(&FastExplorationFSM::handleCancel, this, _1),
+      std::bind(&FastExplorationFSM::handleAccepted, this, _1));
+  stop_pub_ = nh.node()->create_publisher<std_msgs::msg::UInt32>("fuel/stop", 1);
+  command_sub_ = nh.node()->create_subscription<quadrotor_msgs::PositionCommand>(
+      "fuel/position_cmd", 1, std::bind(&FastExplorationFSM::commandCallback, this, _1));
   odom_sub_ = nh.node()->create_subscription<nav_msgs::msg::Odometry>(
       "/odom_world", rclcpp::QoS(1).best_effort(),
-      std::bind(&FastExplorationFSM::odometryCallback, this, std::placeholders::_1));
+      std::bind(&FastExplorationFSM::odometryCallback, this, _1));
 
   replan_pub_ = nh.advertise<std_msgs::Empty>("/planning/replan", 10);
   new_pub_ = nh.advertise<std_msgs::Empty>("/planning/new", 10);
   bspline_pub_ = nh.advertise<bspline::Bspline>("/planning/bspline", 10);
 }
 
+const char* FastExplorationFSM::trajectoryServerError() const {
+  if (stop_pub_->get_subscription_count() == 0) return "No subscriber on fuel/stop";
+  if (command_sub_->get_publisher_count() == 0) return "No publisher on fuel/position_cmd";
+  return nullptr;
+}
+
+rclcpp_action::GoalResponse FastExplorationFSM::handleGoal(
+    const rclcpp_action::GoalUUID&, shared_ptr<const Explore::Goal>) {
+  const auto& map = planner_manager_->edt_environment_->sdf_map_;
+  const char* error;
+  if (state_ == INIT)
+    error = "No odometry received";
+  else if (state_ != WAIT_TRIGGER)
+    error = fd_->state_str_[state_].c_str();
+  else if (!map->isReady())
+    error = "Waiting for the first ESDF update";
+  else if (!map->isInMap(fd_->odom_pos_))
+    error = "Odometry position outside the map";
+  else
+    error = trajectoryServerError();
+
+  if (error) {
+    ROS_WARN("Explore rejected: %s", error);
+    return rclcpp_action::GoalResponse::REJECT;
+  }
+  return rclcpp_action::GoalResponse::ACCEPT_AND_EXECUTE;
+}
+
+void FastExplorationFSM::handleAccepted(shared_ptr<GoalHandle> goal) {
+  goal_ = goal;
+  stop_error_.clear();
+  trajectory_sent_ = false;
+  consecutive_failures_ = 0;
+  new_pub_.publish(std_msgs::Empty());
+  transitState(PLAN_TRAJ, "Explore");
+}
+
+rclcpp_action::CancelResponse FastExplorationFSM::handleCancel(shared_ptr<GoalHandle>) {
+  if (state_ == STOPPING) return rclcpp_action::CancelResponse::REJECT;
+  beginStop();
+  return rclcpp_action::CancelResponse::ACCEPT;
+}
+
+void FastExplorationFSM::publishFeedback() {
+  if (!goal_ || goal_->is_canceling()) return;
+  auto feedback = std::make_shared<Explore::Feedback>();
+  feedback->state = fd_->state_str_[state_];
+  feedback->frontier_count = expl_manager_->ed_->frontiers_.size();
+  goal_->publish_feedback(feedback);
+}
+
+void FastExplorationFSM::beginStop(const string& error) {
+  stop_error_ = error;
+  if (!error.empty()) ROS_ERROR("Explore failed: %s", error.c_str());
+
+  // 为停止请求分配新编号，避免与已规划但尚未发布的轨迹共用编号
+  stop_request_.data = ++planner_manager_->local_data_.traj_id_;
+  stop_pub_->publish(stop_request_);
+  transitState(STOPPING, "Explore");
+}
+
+void FastExplorationFSM::commandCallback(const quadrotor_msgs::PositionCommand& cmd) {
+  if (state_ == STOPPING && cmd.trajectory_id == stop_request_.data) finishExploration();
+}
+
+void FastExplorationFSM::finishExploration() {
+  if (goal_) {
+    auto result = std::make_shared<Explore::Result>();
+    if (goal_->is_canceling()) {
+      result->message = "Exploration canceled";
+      goal_->canceled(result);
+    } else if (stop_error_.empty()) {
+      result->message = "No coverable frontier";
+      goal_->succeed(result);
+    } else {
+      result->message = stop_error_;
+      goal_->abort(result);
+    }
+    goal_.reset();
+  }
+  transitState(WAIT_TRIGGER, "Explore");
+}
+
 void FastExplorationFSM::FSMCallback(const ros::TimerEvent& e) {
-  ROS_INFO_STREAM_THROTTLE(1.0, "[FSM]: state: " << fd_->state_str_[int(state_)]);
-
   switch (state_) {
-    case INIT: {
-      // Wait for odometry ready
-      if (!fd_->have_odom_) {
-        ROS_WARN_THROTTLE(1.0, "no odom.");
-        return;
-      }
-      // Go to wait trigger when odom is ok
-      transitState(WAIT_TRIGGER, "FSM");
+    case INIT:
+    case WAIT_TRIGGER:
+    case STOPPING:
       break;
-    }
-
-    case WAIT_TRIGGER: {
-      // Do nothing but wait for trigger
-      ROS_WARN_THROTTLE(1.0, "wait for trigger.");
-      break;
-    }
-
-    case FINISH: {
-      ROS_INFO_THROTTLE(1.0, "finish exploration.");
-      break;
-    }
 
     case PLAN_TRAJ: {
-      if (fd_->static_state_) {
-        // Plan from static state (hover)
+      if (!trajectory_sent_ || consecutive_failures_ > 0) {
+        // 首次规划或规划失败后重试时，使用实测状态作为规划起点
         fd_->start_pt_ = fd_->odom_pos_;
         fd_->start_vel_ = fd_->odom_vel_;
         fd_->start_acc_.setZero();
@@ -104,15 +175,15 @@ void FastExplorationFSM::FSMCallback(const ros::TimerEvent& e) {
       replan_pub_.publish(std_msgs::Empty());
       int res = callExplorationPlanner();
       if (res == SUCCEED) {
+        consecutive_failures_ = 0;
         transitState(PUB_TRAJ, "FSM");
       } else if (res == NO_FRONTIER) {
-        transitState(FINISH, "FSM");
-        fd_->static_state_ = true;
-        clearVisMarker();
-      } else if (res == FAIL) {
-        // Still in PLAN_TRAJ state, keep replanning
-        ROS_WARN("plan fail");
-        fd_->static_state_ = true;
+        if (trajectory_sent_)
+          beginStop();
+        else
+          finishExploration();
+      } else if (res == FAIL && ++consecutive_failures_ >= kMaxPlanFailures) {
+        beginStop("Three consecutive planning failures");
       }
       break;
     }
@@ -121,11 +192,9 @@ void FastExplorationFSM::FSMCallback(const ros::TimerEvent& e) {
       double dt = (ros::Time::now() - fd_->newest_traj_.start_time).toSec();
       if (dt > 0) {
         bspline_pub_.publish(fd_->newest_traj_);
-        fd_->static_state_ = false;
+        trajectory_sent_ = true;
         transitState(EXEC_TRAJ, "FSM");
-
-        thread vis_thread(&FastExplorationFSM::visualize, this);
-        vis_thread.detach();
+        visualize();
       }
       break;
     }
@@ -203,7 +272,6 @@ int FastExplorationFSM::callExplorationPlanner() {
 
 void FastExplorationFSM::visualize() {
   auto info = &planner_manager_->local_data_;
-  auto plan_data = &planner_manager_->plan_data_;
   auto ed_ptr = expl_manager_->ed_;
 
   // Draw updated box
@@ -267,22 +335,11 @@ void FastExplorationFSM::visualize() {
   // visualization_->drawLines(ed_ptr->path_next_goal_, 0.05, Vector4d(0, 1, 1, 1), "next_goal", 1, 6);
 }
 
-void FastExplorationFSM::clearVisMarker() {
-  // visualization_->drawSpheres({}, 0.2, Vector4d(0, 0.5, 0, 1), "points", 0, 6);
-  // visualization_->drawLines({}, 0.07, Vector4d(0, 0.5, 0, 1), "global_tour", 0, 6);
-  // visualization_->drawSpheres({}, 0.2, Vector4d(0, 0, 1, 1), "refined_pts", 0, 6);
-  // visualization_->drawLines({}, {}, 0.05, Vector4d(0.5, 0, 1, 1), "refined_view", 0, 6);
-  // visualization_->drawLines({}, 0.07, Vector4d(0, 0, 1, 1), "refined_tour", 0, 6);
-  // visualization_->drawSpheres({}, 0.1, Vector4d(0, 0, 1, 1), "B-Spline", 0, 0);
-
-  // visualization_->drawLines({}, {}, 0.03, Vector4d(1, 0, 0, 1), "current_pose", 0, 6);
-}
-
 void FastExplorationFSM::frontierCallback(const ros::TimerEvent& e) {
-  static int delay = 0;
-  if (++delay < 5) return;
+  publishFeedback();
+  if (state_ == STOPPING) stop_pub_->publish(stop_request_);
 
-  if (state_ == WAIT_TRIGGER || state_ == FINISH) {
+  if (state_ == WAIT_TRIGGER && planner_manager_->edt_environment_->sdf_map_->isReady()) {
     auto ft = expl_manager_->frontier_finder_;
     auto ed = expl_manager_->ed_;
     ft->searchFrontiers();
@@ -307,37 +364,20 @@ void FastExplorationFSM::frontierCallback(const ros::TimerEvent& e) {
       // "frontier_boxes", i, 4);
     }
   }
-
-  // if (!fd_->static_state_)
-  // {
-  //   static double astar_time = 0.0;
-  //   static int astar_num = 0;
-  //   auto t1 = ros::Time::now();
-
-  //   planner_manager_->path_finder_->reset();
-  //   planner_manager_->path_finder_->setResolution(0.4);
-  //   if (planner_manager_->path_finder_->search(fd_->odom_pos_, Vector3d(-5, 0, 1)))
-  //   {
-  //     auto path = planner_manager_->path_finder_->getPath();
-  //     visualization_->drawLines(path, 0.05, Vector4d(1, 0, 0, 1), "astar", 0, 6);
-  //     auto visit = planner_manager_->path_finder_->getVisited();
-  //     visualization_->drawCubes(visit, 0.3, Vector4d(0, 0, 1, 0.4), "astar-visit", 0, 6);
-  //   }
-  //   astar_num += 1;
-  //   astar_time = (ros::Time::now() - t1).toSec();
-  //   ROS_WARN("Average astar time: %lf", astar_time);
-  // }
-}
-
-void FastExplorationFSM::triggerCallback(const nav_msgs::PathConstPtr& msg) {
-  if (msg->poses[0].pose.position.z < -0.1) return;
-  if (state_ != WAIT_TRIGGER) return;
-  fd_->trigger_ = true;
-  cout << "Triggered!" << endl;
-  transitState(PLAN_TRAJ, "triggerCallback");
 }
 
 void FastExplorationFSM::safetyCallback(const ros::TimerEvent& e) {
+  if (!goal_) return;
+  if (const char* error = trajectoryServerError()) {
+    if (state_ != STOPPING) beginStop(error);
+    // 立即报告断连，收到轨迹服务的停止回执后再退出 STOPPING
+    auto result = std::make_shared<Explore::Result>();
+    result->message = stop_error_.empty() ? error : stop_error_;
+    goal_->abort(result);
+    goal_.reset();
+    return;
+  }
+
   if (state_ == EXPL_STATE::EXEC_TRAJ) {
     // Check safety and trigger replan if necessary
     double dist;
@@ -350,29 +390,33 @@ void FastExplorationFSM::safetyCallback(const ros::TimerEvent& e) {
 }
 
 void FastExplorationFSM::odometryCallback(const nav_msgs::OdometryConstPtr& msg) {
-  fd_->odom_pos_(0) = msg->pose.pose.position.x;
-  fd_->odom_pos_(1) = msg->pose.pose.position.y;
-  fd_->odom_pos_(2) = msg->pose.pose.position.z;
+  const auto& p = msg->pose.pose.position;
+  const auto& v = msg->twist.twist.linear;
+  const auto& q = msg->pose.pose.orientation;
+  const Vector3d position(p.x, p.y, p.z), velocity(v.x, v.y, v.z);
+  Eigen::Quaterniond orientation(q.w, q.x, q.y, q.z);
+  if (!position.allFinite() || !velocity.allFinite() ||
+      !(std::abs(orientation.norm() - 1.0) < 0.01)) {
+    ROS_WARN("Invalid odometry position, velocity or orientation");
+    return;
+  }
+  orientation.normalize();
+  fd_->odom_pos_ = position;
+  fd_->odom_vel_ = orientation * velocity;
+  const Vector3d heading = orientation * Vector3d::UnitX();
+  fd_->odom_yaw_ = atan2(heading.y(), heading.x());
 
-  fd_->odom_vel_(0) = msg->twist.twist.linear.x;
-  fd_->odom_vel_(1) = msg->twist.twist.linear.y;
-  fd_->odom_vel_(2) = msg->twist.twist.linear.z;
-
-  fd_->odom_orient_.w() = msg->pose.pose.orientation.w;
-  fd_->odom_orient_.x() = msg->pose.pose.orientation.x;
-  fd_->odom_orient_.y() = msg->pose.pose.orientation.y;
-  fd_->odom_orient_.z() = msg->pose.pose.orientation.z;
-  fd_->odom_vel_ = fd_->odom_orient_ * fd_->odom_vel_;
-
-  Eigen::Vector3d rot_x = fd_->odom_orient_.toRotationMatrix().block<3, 1>(0, 0);
-  fd_->odom_yaw_ = atan2(rot_x(1), rot_x(0));
-
-  fd_->have_odom_ = true;
+  if (state_ == INIT)
+    transitState(WAIT_TRIGGER, "Odometry");
+  else if (goal_ && state_ != STOPPING &&
+           !planner_manager_->edt_environment_->sdf_map_->isInMap(position))
+    beginStop("Odometry position outside the map");
 }
 
 void FastExplorationFSM::transitState(EXPL_STATE new_state, string pos_call) {
   int pre_s = int(state_);
   state_ = new_state;
+  publishFeedback();
   cout << "[" + pos_call + "]: from " + fd_->state_str_[pre_s] + " to " + fd_->state_str_[int(new_state)]
        << endl;
 }

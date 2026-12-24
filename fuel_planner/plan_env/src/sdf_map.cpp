@@ -256,10 +256,14 @@ void SDFMap::setCacheOccupancy(const int& adr, const int& occ) {
   //   md_->cache_voxel_.push(adr);
 }
 
+bool SDFMap::isReady() const {
+  return mr_->esdf_num_ > 0;
+}
+
 void SDFMap::inputPointCloud(
     const pcl::PointCloud<pcl::PointXYZ>& points, const int& point_num,
     const Eigen::Vector3d& camera_pos) {
-  if (point_num == 0) return;
+  if (point_num == 0 || !isInMap(camera_pos)) return;
   md_->raycast_num_ += 1;
 
   Eigen::Vector3d update_min = camera_pos;
@@ -277,6 +281,7 @@ void SDFMap::inputPointCloud(
   for (int i = 0; i < point_num; ++i) {
     auto& pt = points.points[i];
     pt_w << pt.x, pt.y, pt.z;
+    if (!pt_w.allFinite()) continue;
     int tmp_flag;
     // Set flag for projected point
     if (!isInMap(pt_w)) {
@@ -316,6 +321,7 @@ void SDFMap::inputPointCloud(
       setCacheOccupancy(toAddress(idx), 0);
   }
 
+  if (md_->cache_voxel_.empty()) return;
   Eigen::Vector3d bound_inf(mp_->local_bound_inflate_, mp_->local_bound_inflate_, 0);
   posToIndex(update_max + bound_inf, md_->local_bound_max_);
   posToIndex(update_min - bound_inf, md_->local_bound_min_);
